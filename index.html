@@ -7,13 +7,13 @@
   <meta name="description" content="在 5×5 到 12×12 的彩色棋盘上，用推理找出躲起来的小猫。">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>猫猫数独 · 猫猫躲在哪？</title>
-  <link rel="icon" href="icon-white-kitten-192.png">
-  <link rel="apple-touch-icon" href="icon-white-kitten-180.png">
+  <link rel="icon" href="assets/icon-white-kitten-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-white-kitten-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=white-kitten">
-  <link rel="stylesheet" href="style.css?v=flat-cartoon">
-  <script src="puzzles.js?v=large-boards" defer></script>
-  <script src="logic.js" defer></script>
-  <script src="game.js?v=white-kitten" defer></script>
+  <link rel="stylesheet" href="style.css?v=levels-lives">
+  <script src="puzzles.js?v=levels-lives" defer></script>
+  <script src="logic.js?v=levels-lives" defer></script>
+  <script src="game.js?v=random-default" defer></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -29,11 +29,20 @@
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="icon-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4M8 10.5h5m-2.5-2.5v5"/></symbol>
     <symbol id="icon-move" viewBox="0 0 24 24"><path d="M3 12h18M12 3v18M6 9l-3 3 3 3m12-6 3 3-3 3M9 6l3-3 3 3m-6 12 3 3 3-3"/></symbol>
+    <symbol id="icon-heart" viewBox="0 0 24 24">
+      <path d="M12 21.1S2.25 15.65 2.25 9.15a5.1 5.1 0 0 1 9.75-2.1 5.1 5.1 0 0 1 9.75 2.1C21.75 15.65 12 21.1 12 21.1Z" fill="var(--heart-fill,#fb638f)" stroke="var(--heart-stroke,#d03d73)" stroke-width="1.45" stroke-linejoin="round"/>
+      <path d="M5.25 9.25a2.45 2.45 0 0 1 2.35-2.5" fill="none" stroke="var(--heart-glint,#ffd6e3)" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-miss" viewBox="0 0 32 32">
+      <path d="M16 2.1c2.2 0 3.6 2.1 5.2 2.8 1.7.7 4.1.4 5.6 1.9 1.5 1.4 1.1 3.9 1.8 5.5.7 1.7 2.3 2.9 2.3 5.1s-2 3.6-2.8 5.3c-.8 1.7-.6 3.9-2.1 5.3-1.5 1.4-3.7.8-5.4 1.4-1.7.6-2.8 1.8-4.7 1.8s-3.5-1.7-5.2-2.4c-1.7-.6-4-.3-5.4-1.8-1.3-1.5-1-3.7-1.7-5.4-.7-1.8-2.4-3-2.4-5.1s1.8-3.6 2.6-5.2c.7-1.7.3-3.9 1.8-5.3 1.5-1.5 3.8-1.2 5.5-1.9C12.8 3.4 14 2.1 16 2.1Z" fill="#e53f63" stroke="#8d1742" stroke-width="1.2"/>
+      <path d="m11.4 11.5 9.2 9.2m0-9.2-9.2 9.2" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M8.1 9.3c.7-1.2 1.7-2 3-2.5" stroke="#ffb7ca" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
   </svg>
 
   <div class="shell">
     <header class="masthead">
-      <a href="index.html" class="brand" aria-label="猫猫数独首页"><span class="brand-icon"><img src="kitten-white.webp" alt=""></span>猫猫数独</a>
+      <a href="index.html" class="brand" aria-label="猫猫数独首页"><span class="brand-icon"><img src="assets/kitten-white.webp" alt=""></span>猫猫数独</a>
       <button class="help-button" type="button" id="help"><svg class="icon" aria-hidden="true"><use href="#icon-help"/></svg>怎么玩</button>
     </header>
 
@@ -47,7 +56,7 @@
           <span class="mascot-shadow"></span>
           <span class="mascot-paper"></span>
           <span class="spark spark-one">✦</span><span class="spark spark-two">✧</span><span class="spark spark-three">✦</span>
-          <img src="kitten-white.webp" alt="" width="432" height="371">
+          <img src="assets/kitten-white.webp" alt="" width="432" height="371">
         </div>
         <ul class="desktop-rules" aria-label="基本规则">
           <li><span class="rule-icon peach"><svg class="icon" aria-hidden="true"><use href="#icon-colors"/></svg></span>每个颜色区域恰好一只猫</li>
@@ -69,6 +78,10 @@
             </select>
           </div>
         </div>
+        <div class="life-row">
+          <button class="life-toggle" id="life-toggle" type="button" role="switch" aria-checked="true"><span class="switch-track" aria-hidden="true"></span>生命值</button>
+          <div class="hearts" id="life-hearts" role="img" aria-live="polite"></div>
+        </div>
         <div class="score">
           <div class="score-label">已找到 <strong id="cat-count">0</strong> <span id="cat-total">/ 6</span></div>
           <button class="pan-button" type="button" id="pan-board" aria-pressed="false" aria-controls="board-scroll" hidden><svg class="icon" aria-hidden="true"><use href="#icon-move"/></svg>移动棋盘</button>
@@ -77,16 +90,22 @@
         <div class="progress" id="progress" role="progressbar" aria-label="找猫进度" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0"><span></span></div>
         <div class="board-frame">
           <div id="board-scroll" class="board-scroll"><div id="board" class="board" role="grid" aria-label="找猫棋盘" aria-describedby="controls-summary"></div></div>
-          <div id="wrong-notice" class="wrong-notice" role="alert"></div>
+          <div id="wrong-notice" class="wrong-notice" role="alert" hidden><svg class="miss-icon" aria-hidden="true"><use href="#icon-miss"/></svg><span id="wrong-message"></span></div>
         </div>
         <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
-        <div id="controls-summary" class="touch-guide"><span><i class="crystal-cross" aria-hidden="true"></i> 单击或拖拽标记</span><span><img src="kitten-white.webp" alt=""> 双击找猫</span></div>
+        <div id="controls-summary" class="touch-guide"><span><i class="crystal-cross" aria-hidden="true"></i> 单击或拖拽标记</span><span><img src="assets/kitten-white.webp" alt=""> 双击找猫</span></div>
         <div class="actions">
           <button class="action primary" id="hint" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-bulb"/></svg>提示</button>
           <button class="action" id="restart" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-reset"/></svg>重开</button>
           <button class="action" id="reveal" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>揭晓答案</button>
         </div>
-        <div class="game-footer"><span id="puzzle-index">第 1 / 24 题</span><button class="next-button" id="next" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-swap"/></svg>换一题</button></div>
+        <section id="hint-panel" class="hint-panel" aria-labelledby="hint-panel-title" hidden>
+          <div class="hint-header"><h2 id="hint-panel-title">逐步提示</h2><span id="hint-step-count"></span><button class="close-button hint-close" id="hint-close" type="button" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+          <div aria-live="polite"><h3 id="hint-step-title"></h3><p id="hint-step-copy"></p></div>
+          <details id="hint-details" hidden><summary id="hint-details-title">查看每格依据</summary><ul id="hint-details-list"></ul></details>
+          <div class="hint-actions"><button class="action" id="hint-prev" type="button">上一步</button><button class="action primary" id="hint-next" type="button">下一步</button></div>
+        </section>
+        <div class="game-footer"><span id="puzzle-index"></span><div class="level-actions"><button class="next-button" id="pick-level" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-grid"/></svg>选关</button><button class="next-button" id="next" type="button">随机一关</button></div></div>
       </section>
     </main>
   </div>
@@ -99,7 +118,8 @@
       <li>单击打叉，隔满 2 秒再单击同一格就能取消。打叉只做笔记。</li>
       <li>按住一个格子再拖动，可以给经过的格子连续打叉。</li>
       <li>快速双击同一格找猫。猜错会提醒，答对会出现小猫头像。</li>
-      <li>大棋盘的格角数字标出色区。放大后，点「移动棋盘」可以拖动查看，再点一次恢复拖拽标记。</li>
+      <li>开启生命值后，猜错扣一颗心。关闭可随时练习。「提示」可以逐步查看排除依据。</li>
+      <li>大棋盘放大后，点「移动棋盘」可以拖动查看，再点一次恢复拖拽标记。</li>
     </ol>
     <p class="keyboard-note">键盘可用方向键移动，Enter 或空格标记，Shift + Enter 找猫。</p>
     <button class="action primary full" id="rules-done" type="button">开始找猫</button>
@@ -116,11 +136,25 @@
       <span class="firework first"></span><span class="firework second"></span>
       <span class="ribbon r1"></span><span class="ribbon r2"></span><span class="ribbon r3"></span><span class="ribbon r4"></span>
       <span class="ribbon r5"></span><span class="ribbon r6"></span><span class="ribbon r7"></span><span class="ribbon r8"></span>
-      <img src="kitten-white.webp" alt="" width="432" height="371">
+      <img src="assets/kitten-white.webp" alt="" width="432" height="371">
     </div>
     <h2 id="success-title">全部小猫找到啦！</h2>
     <p id="success-copy"></p>
-    <div class="dialog-actions"><button class="action" type="button" id="success-close">返回棋盘</button><button class="action primary" type="button" id="success-next" autofocus>下一题</button></div>
+    <div class="dialog-actions"><button class="action" type="button" id="success-close">返回棋盘</button><button class="action primary" type="button" id="success-next" autofocus>随机一关</button></div>
   </dialog>
+  <dialog id="loss" class="loss-dialog" aria-labelledby="loss-title" aria-describedby="loss-copy">
+    <svg class="miss-icon loss-icon" aria-hidden="true"><use href="#icon-miss"/></svg>
+    <h2 id="loss-title">生命用完啦</h2>
+    <p id="loss-copy">可以重试这一关，或者关闭生命值继续练习。</p>
+    <div class="dialog-actions"><button class="action" id="loss-practice" type="button">继续练习</button><button class="action primary" id="loss-retry" type="button" autofocus>重试本关</button></div>
+  </dialog>
+  <dialog id="level-picker" class="level-picker" aria-labelledby="level-title">
+    <div class="dialog-header"><h2 id="level-title">选择关卡</h2><button class="close-button" id="level-close" aria-label="关闭选关" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+    <div class="level-toolbar"><p id="level-summary"></p><button class="action" id="level-random" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-swap"/></svg>随机一关</button></div>
+    <div class="level-grid" id="level-grid" role="group" aria-label="关卡列表"></div>
+    <div class="level-legend"><span data-phase="progress">有进度</span><span data-phase="won">已通关</span></div>
+  </dialog>
+  <template id="heart-template"><svg class="heart" aria-hidden="true"><use href="#icon-heart"/></svg></template>
+  <template id="miss-template"><svg class="miss-icon wrong-badge" aria-hidden="true"><use href="#icon-miss"/></svg></template>
 </body>
 </html>

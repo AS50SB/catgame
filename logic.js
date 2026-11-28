@@ -25,68 +25,81 @@ const CatLogic = (() => {
         conflicts[cell][other] = conflicts[other][cell] = Number(conflict);
       }
     }
-    return { size, length, units, conflicts };
+    return { size, length, units, conflicts, rows, columns, regions };
   }
 
-  function place(model, active, cat) {
+  function conflictRule(model, cat, cell) {
+    if (model.rows[cat] === model.rows[cell]) return 'row';
+    if (model.columns[cat] === model.columns[cell]) return 'column';
+    if (model.regions[cat] === model.regions[cell]) return 'region';
+    return 'adjacent';
+  }
+
+  function place(model, active, cat, trace, hypothetical = false) {
+    const groups = trace && { row: [], column: [], region: [], adjacent: [] };
     for (let cell = 0; cell < model.length; cell++) {
-      if (model.conflicts[cat][cell]) active[cell] = 0;
+      if (!active[cell] || !model.conflicts[cat][cell]) continue;
+      active[cell] = 0;
+      if (groups) groups[conflictRule(model, cat, cell)].push(cell);
     }
+    if (!groups) return;
+    const removed = Object.values(groups).flat();
+    if (removed.length) trace.push({ kind: 'prune', cat, groups, removed, hypothetical });
   }
 
   // A cell must be compatible with at least one candidate in every unit.
   // If it conflicts with all candidates of a unit, it can safely be removed.
-  function basic(model, active, placed, reasons) {
+  function basic(model, active, placed, trace, hypothetical = false) {
     while (true) {
       const candidates = model.units.map(unit => unit.cells.filter(cell => active[cell]));
       const empty = candidates.findIndex(list => list.length === 0);
       if (empty >= 0) return { impossible: model.units[empty] };
       const single = candidates.findIndex(list => list.length === 1 && !placed.has(list[0]));
-      if (single >= 0) {
-        const unit = model.units[single];
-        const cell = candidates[single][0];
-        const removal = reasons && [...unit.cells].reverse().find(removed => reasons.has(removed));
-        return { cell, unit, reason: reasons?.get(removal) };
-      }
+      if (single >= 0) return { kind: 'forced', cell: candidates[single][0], unit: model.units[single], hypothetical };
 
-      let changed = false;
+      const removed = [];
+      let source = -1;
       for (let cell = 0; cell < model.length; cell++) {
         if (!active[cell] || placed.has(cell)) continue;
         const conflicts = model.conflicts[cell];
         const blocking = candidates.findIndex(list => list.every(other => conflicts[other]));
-        if (blocking === -1) continue;
+        if (blocking === -1 || (trace && source !== -1 && blocking !== source)) continue;
         active[cell] = 0;
-        reasons?.set(cell, { kind: 'blocked', cell, unit: model.units[blocking] });
-        changed = true;
+        removed.push(cell);
+        source = blocking;
       }
-      if (!changed) return null;
+      if (!removed.length) return null;
+      trace?.push({ kind: 'blocked', unit: model.units[source], candidates: candidates[source], removed, hypothetical });
     }
   }
 
-  function propagate(model, active, placed) {
+  function propagate(model, active, placed, trace) {
     while (true) {
-      const step = basic(model, active, placed);
+      const step = basic(model, active, placed, trace, true);
       if (!step || step.impossible) return step?.impossible;
+      trace?.push(step);
       placed.add(step.cell);
-      place(model, active, step.cell);
+      place(model, active, step.cell, trace, true);
     }
   }
 
   // One temporary assumption is allowed for a proof by contradiction.
   // A branch only contributes an elimination if propagation proves it impossible.
-  function deduction(model, active, placed, advanced, reasons) {
+  function deduction(model, active, placed, advanced, trace) {
     while (true) {
-      const step = basic(model, active, placed, reasons);
+      const step = basic(model, active, placed, trace);
       if (step || !advanced) return step;
       let eliminated = false;
       for (let cell = 0; cell < model.length; cell++) {
         if (!active[cell] || placed.has(cell)) continue;
         const branch = active.slice();
-        place(model, branch, cell);
-        const impossible = propagate(model, branch, new Set([...placed, cell]));
+        const branchTrace = trace && [];
+        place(model, branch, cell, branchTrace, true);
+        const impossible = propagate(model, branch, new Set([...placed, cell]), branchTrace);
         if (!impossible) continue;
         active[cell] = 0;
-        reasons?.set(cell, { kind: 'contradiction', cell, unit: impossible });
+        trace?.push({ kind: 'assume', cell, hypothetical: true }, ...branchTrace,
+          { kind: 'contradiction', cell, unit: impossible, removed: [cell] });
         eliminated = true;
       }
       if (!eliminated) return null;
@@ -96,7 +109,17 @@ const CatLogic = (() => {
   function nextMove(model, found, advanced = true) {
     const active = new Uint8Array(model.length).fill(1);
     for (const cat of found) place(model, active, cat);
-    return deduction(model, active, new Set(found), advanced, new Map());
+    return deduction(model, active, new Set(found), advanced);
+  }
+
+  function explainNext(model, found) {
+    const active = new Uint8Array(model.length).fill(1);
+    const steps = [];
+    for (const cat of found) place(model, active, cat, steps);
+    const move = deduction(model, active, new Set(found), true, steps);
+    if (!move || move.impossible) return null;
+    steps.push(move);
+    return { cell: move.cell, steps };
   }
 
   function solve(model, advanced = false) {
@@ -111,7 +134,7 @@ const CatLogic = (() => {
     return [...placed].sort((a, b) => a - b);
   }
 
-  return { encode, decode, makeModel, nextMove, solve };
+  return { encode, decode, makeModel, conflictRule, nextMove, explainNext, solve };
 })();
 
 if (typeof module !== 'undefined') module.exports = CatLogic;

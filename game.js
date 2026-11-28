@@ -13,14 +13,55 @@ const progress = select('progress');
 const rules = select('rules');
 const confirmDialog = select('confirm');
 const successDialog = select('success');
-const storageKey = 'maomao-sudoku-v1';
+const lossDialog = select('loss');
+const levelPicker = select('level-picker');
+const hintPanel = select('hint-panel');
+const storageKey = 'maomao-sudoku-v2';
 const doubleTapMs = 350;
 const clearMarkMs = 2000;
 const dragThreshold = 7;
 const regionNames = ['金黄', '翡翠绿', '薰衣草紫', '橘橙', '湖蓝', '玫瑰粉', '青蓝', '青柠绿', '珊瑚红', '靛蓝', '焦糖棕', '兰花紫'];
 
 function freshGame(size, index) {
-  return { size, index, marks: {}, found: [], elapsed: 0, phase: 'playing' };
+  return { size, index, marks: {}, found: [], elapsed: 0, mistakes: 0, phase: 'playing' };
+}
+
+function lifeLimit(size) {
+  return 2 + Math.floor((size - 5) / 2);
+}
+
+function readStored(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function validLevel(size, index) {
+  return Number.isInteger(size) && Number.isInteger(index) && Boolean(puzzles[size]?.[index]);
+}
+
+function levelKey(size, index) {
+  return `${size}:${index}`;
+}
+
+const previous = readStored('maomao-sudoku-v1');
+const savedSession = readStored(storageKey);
+const session = {
+  livesEnabled: savedSession?.livesEnabled !== false,
+  lastBySize: { ...savedSession?.lastBySize },
+  progress: { ...savedSession?.progress }
+};
+const levelRecords = new Map();
+let storedSessionJson;
+
+function randomLevelIndex(size, except = -1) {
+  const others = puzzles[size].map((_, index) => index).filter(index => index !== except);
+  const unplayed = others.filter(index => !session.progress[levelKey(size, index)]);
+  const unfinished = others.filter(index => session.progress[levelKey(size, index)] !== 'won');
+  const choices = unplayed.length ? unplayed : unfinished.length ? unfinished : others;
+  return choices[Math.floor(Math.random() * choices.length)];
 }
 
 function puzzleFor(game) {
@@ -31,38 +72,61 @@ function puzzleFor(game) {
   };
 }
 
-function restore() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(storageKey));
-    if (!stored || !Object.hasOwn(puzzles, stored.size) || !Number.isInteger(stored.size) ||
-        !Number.isInteger(stored.index) || !puzzles[stored.size][stored.index]) return freshGame(6, 0);
-    const game = freshGame(stored.size, stored.index);
-    const { cats } = puzzleFor(game);
-    if (Array.isArray(stored.found)) game.found = cats.filter(cell => stored.found.includes(cell));
-    if (stored.marks && typeof stored.marks === 'object') {
-      for (const [cell, time] of Object.entries(stored.marks)) {
-        if (/^(0|[1-9]\d*)$/.test(cell) && Number(cell) < game.size ** 2 && Number.isFinite(time) && !game.found.includes(Number(cell))) {
-          game.marks[cell] = Math.min(time, Date.now());
-        }
+function restore(size, index) {
+  const key = levelKey(size, index);
+  const legacy = previous?.size === size && previous?.index === index ? previous : null;
+  const stored = levelRecords.get(key) ?? readStored(`${storageKey}:${key}`) ?? legacy;
+  const game = freshGame(size, index);
+  if (!stored) return game;
+  const { cats } = puzzleFor(game);
+  if (Array.isArray(stored.found)) game.found = cats.filter(cell => stored.found.includes(cell));
+  if (stored.marks && typeof stored.marks === 'object') {
+    for (const [cell, time] of Object.entries(stored.marks)) {
+      if (/^(0|[1-9]\d*)$/.test(cell) && Number(cell) < size ** 2 && Number.isFinite(time) && !game.found.includes(Number(cell))) {
+        game.marks[cell] = Math.min(time, Date.now());
       }
     }
-    if (Number.isFinite(stored.elapsed)) game.elapsed = Math.max(0, stored.elapsed);
-    if (game.found.length === game.size) game.phase = 'won';
-    else if (stored.phase === 'revealed') game.phase = 'revealed';
-    return game;
-  } catch {
-    return freshGame(6, 0);
   }
+  if (Number.isFinite(stored.elapsed)) game.elapsed = Math.max(0, stored.elapsed);
+  if (Number.isInteger(stored.mistakes)) game.mistakes = Math.min(lifeLimit(size), Math.max(0, stored.mistakes));
+  if (game.found.length === size) game.phase = 'won';
+  else if (stored.phase === 'revealed') game.phase = 'revealed';
+  else if (session.livesEnabled && game.mistakes >= lifeLimit(size)) game.phase = 'lost';
+  return game;
 }
 
-let state = restore();
+function openingGame() {
+  const savedLevel = validLevel(savedSession?.size, savedSession?.index) ? savedSession : previous;
+  if (!validLevel(savedLevel?.size, savedLevel?.index)) return freshGame(6, randomLevelIndex(6));
+  const last = restore(savedLevel.size, savedLevel.index);
+  if (last.phase === 'lost' || (last.phase === 'playing' && (hasProgress(last) || last.elapsed > 0))) return last;
+
+  let recent = null;
+  for (const [key, status] of Object.entries(session.progress)) {
+    if (status !== 'progress') continue;
+    const [size, index] = key.split(':').map(Number);
+    if (!validLevel(size, index)) continue;
+    const record = readStored(`${storageKey}:${key}`);
+    if (record?.phase === 'playing' && Number.isFinite(record.updatedAt) && (!recent || record.updatedAt > recent.updatedAt)) {
+      recent = { size, index, updatedAt: record.updatedAt };
+    }
+  }
+  return recent ? restore(recent.size, recent.index) : restore(last.size, randomLevelIndex(last.size, last.index));
+}
+
+let state = openingGame();
 let puzzle = puzzleFor(state);
 let model = CatLogic.makeModel(state.size, puzzle.regions);
 let cells = [];
 let activeCell = 0;
 let pendingTap = null;
 let gesture = null;
+let hintPlan = null;
+let hintStep = 0;
 let hintCell = -1;
+let hintSources = new Set();
+let hintRemoved = new Set();
+let hintExcluded = new Set();
 let wrongCell = -1;
 let wrongTimeout;
 let activeSince = null;
@@ -78,8 +142,22 @@ function updateTimer() {
 }
 
 function save() {
+  const key = levelKey(state.size, state.index);
+  const snapshot = { ...state, elapsed: elapsed(), updatedAt: Date.now() };
+  levelRecords.set(key, snapshot);
+  session.lastBySize[state.size] = state.index;
+  if (state.phase === 'won') session.progress[key] = 'won';
+  else if (session.progress[key] !== 'won') {
+    if (hasProgress() || snapshot.elapsed > 0) session.progress[key] = 'progress';
+    else delete session.progress[key];
+  }
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ ...state, elapsed: elapsed() }));
+    localStorage.setItem(`${storageKey}:${key}`, JSON.stringify(snapshot));
+    const metadata = JSON.stringify({ ...session, size: state.size, index: state.index });
+    if (metadata !== storedSessionJson) {
+      localStorage.setItem(storageKey, metadata);
+      storedSessionJson = metadata;
+    }
   } catch {
     // A browser may disable local storage. The current game still works.
   }
@@ -105,7 +183,7 @@ function cellLabel(cell) {
 }
 
 function regionLabel(region) {
-  return state.size >= 9 ? `色区 ${region + 1}（${regionNames[region]}）` : `${regionNames[region]}区域`;
+  return `${regionNames[region]}区域`;
 }
 
 function unitLabel(unit) {
@@ -124,6 +202,9 @@ function paintCell(index, animate = false) {
   cell.className = 'cell';
   cell.classList.toggle('is-marked', marked);
   cell.classList.toggle('is-hint', hinted);
+  cell.classList.toggle('hint-source', hintSources.has(index));
+  cell.classList.toggle('hint-removed', hintRemoved.has(index));
+  cell.classList.toggle('hint-excluded', hintExcluded.has(index));
   cell.classList.toggle('is-wrong', wrongCell === index);
   cell.classList.toggle('answer-cat', shown && revealed && !found);
   cell.classList.toggle('cat-new', shown && animate);
@@ -142,28 +223,40 @@ function paintCell(index, animate = false) {
       dot.className = 'hint-dot';
       piece.append(dot);
     }
-    if (wrongCell === index) {
-      const badge = document.createElement('span');
-      badge.className = 'wrong-badge';
-      badge.setAttribute('aria-hidden', 'true');
-      badge.textContent = '!';
-      piece.append(badge);
-    }
+    if (wrongCell === index) piece.append(select('miss-template').content.cloneNode(true));
   }
 }
 
-function paintScore() {
+function paintLives(lostHeart = false) {
+  select('life-toggle').setAttribute('aria-checked', String(session.livesEnabled));
+  const hearts = select('life-hearts');
+  hearts.hidden = !session.livesEnabled;
+  if (hearts.hidden) return;
+  const max = lifeLimit(state.size);
+  const remaining = max - state.mistakes;
+  const icons = Array.from({ length: max }, (_, index) => {
+    const icon = select('heart-template').content.firstElementChild.cloneNode(true);
+    icon.classList.toggle('is-empty', index >= remaining);
+    icon.classList.toggle('just-lost', lostHeart && index === remaining);
+    return icon;
+  });
+  hearts.replaceChildren(...icons);
+  hearts.setAttribute('aria-label', `剩余 ${remaining} 颗心，共 ${max} 颗`);
+}
+
+function paintScore(lostHeart = false) {
   const count = state.found.length;
   select('cat-count').textContent = count;
   select('cat-total').textContent = `/ ${state.size}`;
   progress.setAttribute('aria-valuemax', state.size);
   progress.setAttribute('aria-valuenow', count);
   progress.style.setProperty('--progress', `${count / state.size * 100}%`);
-  select('puzzle-index').textContent = `第 ${state.index + 1} / ${puzzles[state.size].length} 题`;
+  select('puzzle-index').textContent = `第 ${state.index + 1} / ${puzzles[state.size].length} 关`;
   select('hint').disabled = state.phase !== 'playing';
-  select('reveal').disabled = state.phase !== 'playing';
+  select('reveal').disabled = state.phase === 'won' || state.phase === 'revealed';
   sizeMenu.value = state.size;
   zoom.hidden = state.size < 9;
+  paintLives(lostHeart);
 }
 
 function renderBoard() {
@@ -171,7 +264,7 @@ function renderBoard() {
   cells = [];
   board.style.setProperty('--size', state.size);
   board.dataset.size = state.size;
-  board.classList.toggle('has-region-labels', state.size >= 9);
+  board.classList.toggle('is-dense', state.size >= 8);
   board.setAttribute('aria-label', `${state.size}×${state.size} 找猫棋盘`);
   const fragment = document.createDocumentFragment();
   for (let row = 0; row < state.size; row++) {
@@ -191,13 +284,6 @@ function renderBoard() {
       const piece = document.createElement('span');
       piece.className = 'piece';
       cell.append(piece);
-      if (state.size >= 9) {
-        const chip = document.createElement('span');
-        chip.className = 'region-chip';
-        chip.setAttribute('aria-hidden', 'true');
-        chip.textContent = puzzle.regions[index] + 1;
-        cell.append(chip);
-      }
       slot.append(cell);
       rowElement.append(slot);
       cells.push(cell);
@@ -222,7 +308,8 @@ function clearWrong() {
   const last = wrongCell;
   wrongCell = -1;
   if (last >= 0) paintCell(last);
-  wrongNotice.textContent = '';
+  wrongNotice.hidden = true;
+  select('wrong-message').textContent = '';
 }
 
 function markCell(cell, now) {
@@ -328,15 +415,19 @@ function findCat(cell) {
   if (!puzzle.cats.includes(cell)) {
     wrongCell = cell;
     paintCell(cell);
-    wrongNotice.textContent = `找错啦 · ${cellLabel(cell)}没有猫`;
+    if (session.livesEnabled) {
+      state.mistakes++;
+      if (state.mistakes >= lifeLimit(state.size)) endForLoss();
+      paintScore(true);
+    }
+    select('wrong-message').textContent = `${cellLabel(cell)}没有猫${session.livesEnabled ? ' · 扣 1 颗心' : ''}`;
+    wrongNotice.hidden = false;
     wrongTimeout = setTimeout(clearWrong, 2400);
     save();
     return;
   }
 
-  const previousHint = hintCell;
-  hintCell = -1;
-  if (previousHint >= 0 && previousHint !== cell) paintCell(previousHint);
+  clearHint();
   delete state.marks[cell];
   state.found.push(cell);
   if (state.found.length === state.size) {
@@ -354,9 +445,35 @@ function findCat(cell) {
     const wonGame = state;
     // Let the finishing tap and the last cat animation finish before opening controls.
     setTimeout(() => {
-      if (state === wonGame && !rules.open && !confirmDialog.open) successDialog.showModal();
+      if (state === wonGame && !document.querySelector('dialog[open]')) successDialog.showModal();
     }, 350);
   }
+}
+
+function endForLoss() {
+  state.phase = 'lost';
+  clearHint();
+  pauseTimer();
+  announce('生命用完了。重开可补满，关闭生命值可继续练习。', 'loss');
+  const lostGame = state;
+  setTimeout(() => {
+    if (state === lostGame && state.phase === 'lost' && !document.querySelector('dialog[open]')) lossDialog.showModal();
+  }, 380);
+}
+
+function setLivesEnabled(enabled) {
+  pendingTap = null;
+  session.livesEnabled = enabled;
+  if (!enabled && state.phase === 'lost') {
+    state.phase = 'playing';
+    clearWrong();
+    announce();
+    startTimer();
+  } else if (enabled && state.phase === 'playing' && state.mistakes >= lifeLimit(state.size)) {
+    endForLoss();
+  }
+  paintScore();
+  save();
 }
 
 function tapCell(cell, detectDoubleTap) {
@@ -412,29 +529,97 @@ board.addEventListener('keydown', event => {
   }
 });
 
+const conflictNames = { row: '同一行', column: '同一列', region: '同一色区', adjacent: '相邻（含对角）' };
+
+function hintDescription(step) {
+  switch (step.kind) {
+    case 'prune': {
+      const lists = Object.entries(step.groups).filter(([, removed]) => removed.length).map(([rule, removed]) =>
+        `${conflictNames[rule]}：${removed.map(cellLabel).join('、')}。`);
+      return {
+        title: step.hypothetical ? '沿着假设排除冲突' : '从已经找到的猫开始',
+        copy: `${cellLabel(step.cat)}${step.hypothetical ? '暂时视为有猫' : '已经有猫'}。同行、同列、同色区与周围八格都不能再放猫，本步排除 ${step.removed.length} 格。`,
+        lists
+      };
+    }
+    case 'blocked':
+      return {
+        title: step.hypothetical ? '在假设下排除冲突格' : '排除和所有候选都冲突的格子',
+        copy: `${unitLabel(step.unit)}一定要有一只猫，还剩 ${step.candidates.length} 个候选（紫框）。粉色虚线框里的每个格子都与这些候选逐一冲突，可以排除。`,
+        lists: step.removed.map(cell => `${cellLabel(cell)}：${step.candidates.map(candidate =>
+          `与${cellLabel(candidate)}${conflictNames[CatLogic.conflictRule(model, cell, candidate)]}`).join('，')}。`)
+      };
+    case 'assume':
+      return { title: '临时验证一种摆法', copy: `先假设${cellLabel(step.cell)}有猫。接下来按相同规则推理，检查这个假设能否成立。` };
+    case 'contradiction':
+      return { title: '假设导致矛盾', copy: `刚才的推理让${unitLabel(step.unit)}一个候选都没有，但这里必须有一只猫。因此排除原先假设的${cellLabel(step.cell)}，撤回其余临时标记。` };
+    default:
+      return {
+        title: step.hypothetical ? '假设下只剩一个候选' : '确定下一只小猫的位置',
+        copy: `${unitLabel(step.unit)}必须有一只猫，只剩${cellLabel(step.cell)}。${step.hypothetical ? '先按这个结果继续验证假设。' : '双击高亮的格子确认。'}`
+      };
+  }
+}
+
+function paintHint() {
+  const steps = hintPlan.steps;
+  const step = steps[hintStep];
+  const previous = new Set();
+  let hypothetical = new Set();
+  for (const completed of steps.slice(0, hintStep)) {
+    if (completed.kind === 'assume' || completed.kind === 'contradiction') hypothetical = new Set();
+    for (const cell of completed.removed ?? []) (completed.hypothetical ? hypothetical : previous).add(cell);
+  }
+  hintExcluded = new Set([...previous, ...hypothetical]);
+  hintSources = new Set(step.candidates ?? (step.kind === 'contradiction' ? step.unit.cells : [step.cat ?? step.cell]));
+  hintRemoved = new Set(step.removed ?? []);
+  hintCell = step.kind === 'forced' && !step.hypothetical ? step.cell : -1;
+  cells.forEach((_, cell) => paintCell(cell));
+
+  const { title, copy, lists = [] } = hintDescription(step);
+  select('hint-step-count').textContent = `${hintStep + 1} / ${steps.length}`;
+  select('hint-step-title').textContent = title;
+  select('hint-step-copy').textContent = copy;
+  const details = select('hint-details');
+  details.open = false;
+  details.hidden = !lists.length;
+  select('hint-details-list').replaceChildren(...lists.map(text => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  }));
+  select('hint-prev').disabled = hintStep === 0;
+  select('hint-next').disabled = hintStep === steps.length - 1;
+  hintPanel.hidden = false;
+  showOnZoomedBoard(step.cell ?? step.cat ?? step.candidates[0]);
+}
+
+function clearHint() {
+  if (!hintPlan) return;
+  hintPlan = null;
+  hintCell = -1;
+  hintSources.clear();
+  hintRemoved.clear();
+  hintExcluded.clear();
+  hintPanel.hidden = true;
+  cells.forEach((_, cell) => paintCell(cell));
+}
+
 function giveHint() {
   if (state.phase !== 'playing') return;
   pendingTap = null;
   clearWrong();
   startTimer();
-  const oldHint = hintCell;
-  const move = CatLogic.nextMove(model, state.found);
-  if (!move || move.impossible) {
-    announce('暂时没有可验证的提示。', 'hint');
-    return;
+  if (!hintPlan) {
+    hintPlan = CatLogic.explainNext(model, state.found);
+    if (!hintPlan) {
+      announce('暂时没有可验证的提示。', 'hint');
+      return;
+    }
+    hintStep = 0;
+    paintHint();
   }
-  hintCell = move.cell;
-  const reason = move.reason;
-  let explanation = state.found.length ? '先排除与已找到的小猫冲突的格子。' : '';
-  if (reason?.kind === 'blocked') {
-    explanation = `${cellLabel(reason.cell)}与${unitLabel(reason.unit)}的每个候选格都冲突，可以排除。`;
-  } else if (reason?.kind === 'contradiction') {
-    explanation = `如果${cellLabel(reason.cell)}有猫，按规则排下去，${unitLabel(reason.unit)}就会没位置放猫。`;
-  }
-  announce(`${explanation}${unitLabel(move.unit)}只剩一个可放猫的位置。双击高亮格。`, 'hint');
-  if (oldHint >= 0 && oldHint !== hintCell) paintCell(oldHint);
-  paintCell(hintCell);
-  showOnZoomedBoard(hintCell);
+  hintPanel.scrollIntoView({ block: 'nearest' });
   save();
 }
 
@@ -462,20 +647,29 @@ function setPanning(enabled) {
   panButton.setAttribute('aria-pressed', String(enabled));
 }
 
-function loadGame(size, index) {
+function loadGame(size, index, restart = false) {
+  if (!restart && state.size === size && state.index === index) return;
+  if (!restart) save();
   clearWrong();
+  clearHint();
   if (state.size !== size) setZoom(false);
-  state = freshGame(size, index);
+  state = restart ? freshGame(size, index) : restore(size, index);
   puzzle = puzzleFor(state);
   model = CatLogic.makeModel(size, puzzle.regions);
   activeSince = null;
   pendingTap = null;
   gesture = null;
-  hintCell = -1;
-  wrongCell = -1;
-  announce();
   renderBoard();
+  showPhaseFeedback();
+  if (state.phase === 'playing' && state.elapsed > 0 && !document.hidden) startTimer();
   save();
+}
+
+function showPhaseFeedback() {
+  if (state.phase === 'won') announce(`找到全部 ${state.size} 只小猫啦！`, 'win');
+  else if (state.phase === 'revealed') announce('答案已揭晓。紫边格子是还没找到的小猫。', 'hint');
+  else if (state.phase === 'lost') announce('生命用完了。重开可补满，关闭生命值可继续练习。', 'loss');
+  else announce();
 }
 
 function ask(title, copy, label, onConfirm) {
@@ -488,16 +682,41 @@ function ask(title, copy, label, onConfirm) {
   confirmDialog.showModal();
 }
 
-function hasProgress() {
-  return state.found.length > 0 || Object.keys(state.marks).length > 0 || state.phase !== 'playing';
+function hasProgress(game = state) {
+  return game.found.length > 0 || Object.keys(game.marks).length > 0 || game.mistakes > 0 || game.phase !== 'playing';
 }
 
-function changePuzzle(size, index) {
-  if (state.phase === 'playing' && hasProgress()) {
-    ask('换一题？', '当前题目的标记和找猫进度会清空。', '换一题', () => loadGame(size, index));
-  } else {
-    loadGame(size, index);
+function showLevels() {
+  pendingTap = null;
+  save();
+  const grid = select('level-grid');
+  const count = puzzles[state.size].length;
+  const fragment = document.createDocumentFragment();
+  let wins = 0;
+  for (let index = 0; index < count; index++) {
+    const phase = session.progress[levelKey(state.size, index)];
+    if (phase === 'won') wins++;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'level-button';
+    button.dataset.level = index;
+    if (phase) button.dataset.phase = phase;
+    if (index === state.index) button.setAttribute('aria-current', 'true');
+    button.setAttribute('aria-label', `第 ${index + 1} 关，${phase === 'won' ? '已通关' : phase === 'progress' ? '有进度' : '未开始'}`);
+    button.textContent = index + 1;
+    fragment.append(button);
   }
+  select('level-summary').textContent = `${state.size}×${state.size} · 已通关 ${wins} / ${count}`;
+  grid.replaceChildren(fragment);
+  levelPicker.showModal();
+  const current = grid.querySelector('[aria-current="true"]');
+  current.focus({ preventScroll: true });
+  current.scrollIntoView({ block: 'nearest' });
+}
+
+function randomLevel() {
+  if (levelPicker.open) levelPicker.close();
+  loadGame(state.size, randomLevelIndex(state.size, state.index));
 }
 
 confirmDialog.addEventListener('close', () => {
@@ -512,14 +731,26 @@ select('help').addEventListener('click', () => {
 select('close-rules').addEventListener('click', () => rules.close());
 select('rules-done').addEventListener('click', () => rules.close());
 select('hint').addEventListener('click', giveHint);
+select('hint-close').addEventListener('click', () => {
+  clearHint();
+  select('hint').focus({ preventScroll: true });
+});
+select('hint-prev').addEventListener('click', () => {
+  hintStep--;
+  paintHint();
+});
+select('hint-next').addEventListener('click', () => {
+  hintStep++;
+  paintHint();
+});
 select('restart').addEventListener('click', () => {
-  const reset = () => loadGame(state.size, state.index);
-  if (hasProgress() || elapsed() > 0) ask('重开这题？', '标记、找猫进度和计时都会清空。', '重开', reset);
+  const reset = () => loadGame(state.size, state.index, true);
+  if (hasProgress() || elapsed() > 0) ask('重开本关？', '清空本局标记、找猫进度和计时，并补满生命。', '重开', reset);
   else reset();
 });
 select('reveal').addEventListener('click', () => {
-  ask('揭晓答案？', '会显示这题所有小猫的位置，并结束本局。', '揭晓答案', () => {
-    hintCell = -1;
+  ask('揭晓答案？', '会显示本关所有小猫的位置，并结束本局。', '揭晓答案', () => {
+    clearHint();
     clearWrong();
     state.phase = 'revealed';
     pauseTimer();
@@ -529,21 +760,38 @@ select('reveal').addEventListener('click', () => {
     save();
   });
 });
-function nextPuzzle() {
-  changePuzzle(state.size, (state.index + 1) % puzzles[state.size].length);
-}
-
-select('next').addEventListener('click', nextPuzzle);
+select('life-toggle').addEventListener('click', () => setLivesEnabled(!session.livesEnabled));
+select('loss-retry').addEventListener('click', () => {
+  lossDialog.close();
+  loadGame(state.size, state.index, true);
+});
+select('loss-practice').addEventListener('click', () => {
+  lossDialog.close();
+  setLivesEnabled(false);
+});
+select('pick-level').addEventListener('click', showLevels);
+select('level-close').addEventListener('click', () => levelPicker.close());
+select('level-random').addEventListener('click', randomLevel);
+select('level-grid').addEventListener('click', event => {
+  const button = event.target.closest('[data-level]');
+  if (!button) return;
+  levelPicker.close();
+  loadGame(state.size, Number(button.dataset.level));
+});
+select('next').addEventListener('click', randomLevel);
 select('success-close').addEventListener('click', () => successDialog.close());
 select('success-next').addEventListener('click', () => {
   successDialog.close();
-  nextPuzzle();
+  randomLevel();
   select('next').focus({ preventScroll: true });
 });
 sizeMenu.addEventListener('change', () => {
   const size = Number(sizeMenu.value);
   sizeMenu.value = state.size;
-  if (size !== state.size) changePuzzle(size, 0);
+  if (size !== state.size) {
+    const index = session.lastBySize[size];
+    loadGame(size, validLevel(size, index) ? index : randomLevelIndex(size));
+  }
 });
 zoom.addEventListener('click', () => setZoom(zoom.getAttribute('aria-pressed') === 'false'));
 panButton.addEventListener('click', () => setPanning(panButton.getAttribute('aria-pressed') === 'false'));
@@ -564,9 +812,9 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', save);
 
 renderBoard();
-if (state.phase === 'won') announce(`找到全部 ${state.size} 只小猫啦！`, 'win');
-if (state.phase === 'revealed') announce('答案已揭晓。紫边格子是还没找到的小猫。', 'hint');
+showPhaseFeedback();
 if (state.phase === 'playing' && state.elapsed > 0 && !document.hidden) startTimer();
+save();
 
 if ('serviceWorker' in navigator && ['http:', 'https:'].includes(location.protocol)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));

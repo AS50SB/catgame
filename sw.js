@@ -1,6 +1,6 @@
-const cacheName = 'maomao-sudoku-white-kitten-v1';
+const cacheName = 'maomao-sudoku-random-default-v1';
 const appFiles = [
-  'index.html', 'style.css?v=flat-cartoon', 'game.js?v=white-kitten', 'puzzles.js?v=large-boards', 'logic.js', 'manifest.webmanifest?v=white-kitten',
+  'index.html', 'style.css?v=levels-lives', 'game.js?v=random-default', 'puzzles.js?v=levels-lives', 'logic.js?v=levels-lives', 'manifest.webmanifest?v=white-kitten',
   'assets/kitten-white.webp', 'assets/icon-white-kitten-180.png', 'assets/icon-white-kitten-192.png', 'assets/icon-white-kitten-512.png'
 ];
 const scope = self.registration.scope;
