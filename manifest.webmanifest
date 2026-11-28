@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "猫猫数独",
+  "short_name": "猫猫数独",
+  "description": "在彩色棋盘上找出躲起来的小猫。",
+  "lang": "zh-CN",
+  "scope": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "assets/icon-white-kitten-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-white-kitten-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
